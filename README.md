@@ -2,6 +2,8 @@
 
 夜の倉庫サーキットを、CPUの5台と3周で競うレースゲームです。three.jsで動き、PCのブラウザとキーボードだけで遊べます。
 
+公開ページ: https://yukileno.github.io/yakin-grand-prix/
+
 ## 遊び方
 
 | キー | 動作 |
