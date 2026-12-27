@@ -289,6 +289,7 @@ async function boot() {
     const a = acc / DT; carView.update(cars, prev, a, dt, time); const focus = camera_(dt), v = carView.views[0];
     if (dt > 0) cars.forEach((c, i) => { const t = zoneMix(track, c.s, 'pool'); fx.car(i, c, carView.views[i], clamp((t[0] + t[1] + t[2]) * .17, .16, .62), dt); });
     camera.updateMatrixWorld(); camera.updateProjectionMatrix();
+    carView.clearView(camera, mode === 'title' || camMode === 2 ? 0 : Math.max(0, cam.dist - 2.7));
     props?.draw(); world.update(time, camera.position);
     const cv = mode === 'title' ? cars[shot.who] : focus; fx.update(dt, camera, cv, mode === 'title' ? .5 : smooth(.35, 1.15, Math.abs(cv.v) / VMAX) * calm); col.setRGB(...zoneMix(track, cv.s, 'pool').slice(0, 3)); fx.dust.material.uniforms.tint.value.copy(col).multiplyScalar(.6);
     const f = mode === 'title' ? carView.views[shot.who] : v; sun.target.position.copy(f.pos); sun.position.copy(f.pos).add(v3.set(7, 26, 5)); 

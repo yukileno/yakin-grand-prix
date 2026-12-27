@@ -7,6 +7,19 @@ import { HALF_WIDTH, clamp, lerp } from './track.js';
 const WHEELS = [[1.40, 1], [1.40, -1], [-1.38, 1], [-1.38, -1]];
 const RADIUS = 0.336, TRACKW = 0.845;
 
+/** Dissolve the part of a car that is nearer to the camera than `cut` metres, so a rival on your bumper never hides the road. */
+function seeThrough(material, uniforms, cut) {
+  const before = material.onBeforeCompile, key = material.customProgramCacheKey();
+  material.onBeforeCompile = (sh, renderer) => {
+    before.call(material, sh, renderer); Object.assign(sh.uniforms, uniforms);
+    const decl = Object.keys(uniforms)[0] === 'cCuts' ? 'uniform float cCuts[6];' : 'uniform float cCut;';
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>\n${decl} varying vec2 vCut;`).replace('#include <project_vertex>', `#include <project_vertex>\nvCut = vec2(-mvPosition.z, ${cut});`);
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec2 vCut;').replace('#include <clipping_planes_fragment>', '#include <clipping_planes_fragment>\nif (vCut.y > 0. && fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715)))) > smoothstep(vCut.y - 1., vCut.y, vCut.x)) discard;');
+  };
+  material.customProgramCacheKey = () => `${key}|see`;
+  return material;
+}
+
 export function buildCars(track, carGltf, models, count) {
   const root = new THREE.Group(), views = [];
   const soft = plate(128, 128, null, (g) => { const q = g.createRadialGradient(64, 64, 4, 64, 64, 64); q.addColorStop(0, 'rgba(0,0,0,.95)'); q.addColorStop(.55, 'rgba(0,0,0,.72)'); q.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = q; g.fillRect(0, 0, 128, 128); });
@@ -18,8 +31,11 @@ export function buildCars(track, carGltf, models, count) {
   const tyres = wheelMesh(models.cartire.parts), rims = wheelMesh(models.rim.parts);
   for (const m of rims) { m.material = m.material.clone(); m.material.metalness = .55; m.material.roughness = .5; m.material.metalnessMap = m.material.roughnessMap = m.material.normalMap = null; m.material.color.setRGB(.42, .42, .44); }
 
+  const cuts = { cCuts: { value: new Array(6).fill(0) } };
+  for (const m of [...tyres, ...rims]) { m.material = m.material.clone(); seeThrough(m.material, cuts, 'cCuts[gl_InstanceID / 4]'); }
+
   for (let i = 0; i < count; i++) {
-    const team = TEAMS[i], u = { cSD: { value: new THREE.Vector4() }, cT: { value: new THREE.Vector2(1, 0) }, cP: { value: new THREE.Vector3() } };
+    const team = TEAMS[i], cut = { cCut: { value: 0 } }, u = { cSD: { value: new THREE.Vector4() }, cT: { value: new THREE.Vector2(1, 0) }, cP: { value: new THREE.Vector3() } };
     const group = new THREE.Group(), body = new THREE.Group(); group.add(body);
     const mats = {
       paint: carShading(new THREE.MeshPhysicalMaterial({ roughness: .30, metalness: .05, clearcoat: 1, clearcoatRoughness: .05 }), u, { livery: liveryTexture(team), strength: 1.15 }),
@@ -31,6 +47,7 @@ export function buildCars(track, carGltf, models, count) {
       head: new THREE.MeshBasicMaterial({ color: new THREE.Color(7, 8, 9.5) }),
       tail: new THREE.MeshBasicMaterial({ color: new THREE.Color(3, .05, .03) }),
     };
+    if (i) for (const m of Object.values(mats)) seeThrough(m, cut, 'cCut');
     carGltf.scene.traverse((o) => {
       if (!o.isMesh) return;
       const m = new THREE.Mesh(o.geometry, mats[o.material.name] || mats.dark);
@@ -43,12 +60,16 @@ export function buildCars(track, carGltf, models, count) {
     const ground = new THREE.Group(); ground.add(blob, lights); root.add(ground);
     const flames = [-.1, .1].map((z) => { const m = new THREE.Mesh(flameG, new THREE.MeshBasicMaterial({ map: flameTex, fog: false, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide })); m.position.set(-2.32, .43, z); m.visible = false; body.add(m); return m; });
     root.add(group);
-    views.push({ team, group, body, ground, mats, u, flames, blob, spin: 0, roll: 0, pitch: 0, squat: 0, q: new THREE.Quaternion(), pos: new THREE.Vector3(), first: true });
+    views.push({ team, group, body, ground, mats, u, cut, flames, blob, spin: 0, roll: 0, pitch: 0, squat: 0, q: new THREE.Quaternion(), pos: new THREE.Vector3(), first: true });
   }
 
   const f = {}, up = new THREE.Vector3(), X = new THREE.Vector3(), Y = new THREE.Vector3(), Z = new THREE.Vector3(), M = new THREE.Matrix4(), M2 = new THREE.Matrix4(), M3 = new THREE.Matrix4(), qt = new THREE.Quaternion(), one = new THREE.Vector3(1, 1, 1), V = new THREE.Vector3(), E = new THREE.Euler();
   return {
     root, views,
+    /** depth = how far in front of the camera rivals stay see-through while they are in line with it. */
+    clearView(camera, depth) {
+      for (let i = 1; i < count; i++) { V.copy(views[i].pos).applyMatrix4(camera.matrixWorldInverse); const k = clamp((2.5 - Math.abs(V.x)) / 1.1, 0, 1) * (V.z > -(depth + 3) ? 1 : 0); cuts.cCuts.value[i] = views[i].cut.cCut.value = depth * k; }
+    },
     /** a = blend between the last two physics states. */
     update(cars, prev, a, dt, time) {
       cars.forEach((c, i) => {
