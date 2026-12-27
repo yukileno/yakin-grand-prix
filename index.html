@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>夜勤グランプリ</title>
+<meta name="claude:search" content="夜の物流倉庫を走る3Dレースゲーム。CPUカー5台と3周の順位を争う。ドリフトでゲージをためてブーストで加速し、段ボールの山にも突っ込める。キーボード操作。Night Shift GP: an arcade kart-style racing game through a warehouse, a cold store and a container yard at night, with drifting, boost, lap times and rivals named after Japanese delivery labels.">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="./style.css">
+<script type="importmap">{"imports":{"three":"./vendor/three/three.module.js","three/addons/":"./vendor/three/addons/","rapier":"./vendor/rapier/rapier.mjs"}}</script>
+</head>
+<body>
+<canvas id="view" aria-label="レース画面"></canvas>
+
+<div id="hud" hidden>
+  <div id="pos" class="tag"><b id="posN">6</b><span>/6 位</span></div>
+  <div id="clock"><div><small>周回</small><b id="lapN">1/3</b></div><div><small>タイム</small><b id="time">0:00.00</b></div><div><small>この周</small><b id="lapT">0:00.00</b></div><div><small>ベスト</small><b id="best">--</b></div></div>
+  <div id="mapbox"><canvas id="map" width="360" height="190"></canvas><ol id="order"></ol></div>
+  <div id="dash"><div id="speed"><b id="kmh">0</b><span>km/h</span></div>
+    <div id="gauge"><i id="fill"></i><span id="gtext">ドリフトでためる</span></div></div>
+  <div id="toast" role="status"></div>
+  <div id="count" aria-live="assertive"></div>
+  <div id="wrong" hidden>逆走しています</div>
+</div>
+
+<main id="title" class="screen" hidden>
+  <section class="slip">
+    <header><h1>夜勤グランプリ</h1><p>NIGHT SHIFT GP</p></header>
+    <dl>
+      <dt>お届け先</dt><dd>表彰台のいちばん上</dd>
+      <dt>品名</dt><dd>レースカー 1台（同時出荷 6台）</dd>
+      <dt>経路</dt><dd>第一倉庫、立体デッキ、冷凍庫を3周</dd>
+    </dl>
+    <fieldset id="levels"><legend>相手の腕前</legend>
+      <label><input type="radio" name="lv" value="easy"><span>見習い</span></label>
+      <label><input type="radio" name="lv" value="normal" checked><span>一人前</span></label>
+      <label><input type="radio" name="lv" value="hard"><span>班長</span></label>
+    </fieldset>
+    <button id="go" type="button">出発する<kbd>Enter</kbd></button>
+    <ul class="keys">
+      <li><kbd>↑</kbd><kbd>↓</kbd>アクセル、ブレーキ</li><li><kbd>←</kbd><kbd>→</kbd>ハンドル</li>
+      <li><kbd>Space</kbd>曲がりながらドリフト</li><li><kbd>X</kbd>ブースト</li>
+      <li><kbd>C</kbd>視点</li><li><kbd>R</kbd>コースに戻る</li><li><kbd>P</kbd>一時停止</li><li><kbd>M</kbd>音</li>
+    </ul>
+    <p class="tip">WASDでも走れます（ドリフトは<kbd>K</kbd>、ブーストは<kbd>J</kbd>）。段ボールに突っ込むとゲージが少したまり、ドラム缶は減速します。</p>
+    <footer><canvas id="bar" width="420" height="44"></canvas><button id="creditsBtn" type="button" class="plain">クレジット</button></footer>
+  </section>
+</main>
+
+<section id="result" class="screen" hidden>
+  <div class="slip">
+    <header><h2>受領書</h2><p id="rlevel"></p></header>
+    <div id="stamp"></div>
+    <p id="rhead"><b id="rpos"></b><span id="rtime"></span></p>
+    <table><thead><tr><th>順位</th><th>送り状</th><th>合計</th><th>最速ラップ</th></tr></thead><tbody id="rows"></tbody></table>
+    <p id="rnote"></p>
+    <div class="btns"><button id="again" type="button">もう一度走る<kbd>Enter</kbd></button><button id="home" type="button" class="plain">タイトルへ</button></div>
+  </div>
+</section>
+
+<section id="pause" class="screen mid" hidden><div class="slip small"><h2>一時停止</h2><div class="btns col"><button id="resume" type="button">続ける<kbd>P</kbd></button><button id="restart" type="button" class="plain">最初からやり直す</button><button id="quit" type="button" class="plain">タイトルへ</button></div>
+  <p class="opts"><label><input type="checkbox" id="optSound" checked>効果音と音楽</label><label><input type="checkbox" id="optMusic" checked>音楽</label></p></div></section>
+
+<section id="credits" class="screen mid" hidden><div class="slip wide"><h2>クレジット</h2>
+  <p>3Dモデルは SimReady の公開データセットを、<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a> に基づいて使用しています。変更点: OpenUSDからglTF 2.0へ変換、ポリゴンとテクスチャを縮小、パーツを統合、一部を着色。</p>
+  <ul id="creditList"></ul>
+  <p>レースカーの車体、コース、音はこのゲーム用に制作。three.js（MIT）、Rapier（Apache 2.0）、Barlow Condensed（SIL OFL 1.1）を使用。</p>
+  <div class="btns"><button id="creditsClose" type="button">閉じる</button></div></div></section>
+
+<div id="loading"><p>積み込み中</p><div><i id="prog"></i></div><p id="err" hidden></p></div>
+<script>addEventListener('error',function(e){if(window.__booted)return;var b=document.getElementById('err');b.hidden=false;b.textContent='読み込みに失敗しました。サーバー（npm start）経由で開いているか確認してください。 '+(e.message||'')},true);</script>
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>
